@@ -7,6 +7,8 @@ count actual model entries, not reserved meta keys) and the extraction of the
 import json
 import os
 import sys
+from hashlib import sha256
+from pathlib import Path
 
 import pytest
 
@@ -23,21 +25,50 @@ from litellm.litellm_core_utils.get_model_cost_map import (
     GetModelCostMap,
     _count_model_entries,
     _finalize_model_cost_map,
+    get_model_cost_map,
+    get_model_cost_map_source_info,
 )
 
 
 def _load_root_cost_map() -> dict:
-    path = os.path.join(
-        os.path.dirname(__file__), "../../../model_prices_and_context_window.json"
-    )
+    path = os.path.join(os.path.dirname(__file__), "../../../model_prices_and_context_window.json")
     with open(path) as f:
         return json.load(f)
 
 
 def _make_models(n: int) -> dict:
-    return {
-        f"model-{i}": {"litellm_provider": "openai", "mode": "chat"} for i in range(n)
+    return {f"model-{i}": {"litellm_provider": "openai", "mode": "chat"} for i in range(n)}
+
+
+@pytest.mark.parametrize(
+    ("model", "input_tokens", "output_tokens"),
+    [("gpt-6.2-astra", 922000, 128000), ("gpt-6.1-sol", 922000, 128000), ("claude-sonnet-4-6", 1000000, 128000)],
+)
+def test_offline_snapshot_preserves_served_model_capabilities(
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+) -> None:
+    monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    cost_map = get_model_cost_map("http://127.0.0.1:1/unavailable.json")
+    assert cost_map[model]["max_input_tokens"] == input_tokens
+    assert cost_map[model]["max_output_tokens"] == output_tokens
+    assert cost_map[model]["supports_function_calling"] is True
+    assert cost_map[model]["supports_vision"] is True
+    assert get_model_cost_map_source_info() == {
+        "source": "local",
+        "url": None,
+        "is_env_forced": True,
+        "fallback_reason": None,
     }
+
+
+def test_bundled_model_snapshot_matches_reviewed_upstream_bytes() -> None:
+    root = Path(__file__).resolve().parents[3]
+    provenance = json.loads((root / "litellm/model_metadata_snapshot.json").read_text())
+    for path in ("model_prices_and_context_window.json", "litellm/model_prices_and_context_window_backup.json"):
+        assert sha256((root / path).read_bytes()).hexdigest() == provenance["sha256"]
 
 
 def test_count_model_entries_excludes_reserved_keys():
@@ -120,9 +151,7 @@ def test_finalize_pops_key_and_installs_rules():
 def test_finalize_with_no_block_clears_rules():
     previous = list(get_fallback_generalization_rules())
     try:
-        set_fallback_generalizations(
-            [{"name": "stale", "pattern": r"^x", "model_info": {"a": 1}}]
-        )
+        set_fallback_generalizations([{"name": "stale", "pattern": r"^x", "model_info": {"a": 1}}])
         _finalize_model_cost_map(_make_models(2))
         assert match_capability_generalizations("x-1") is None
     finally:

@@ -405,11 +405,11 @@ def test_shipped_version_boundaries(shipped_cost_map, model, provider, adaptive,
     assert info.get("supports_mid_conversation_system") is mid_conversation, model
 
 
-def test_shipped_rules_cover_new_families_like_fable_at_5_plus(shipped_cost_map):
+def test_shipped_rules_cover_unmapped_families_at_5_plus(shipped_cost_map):
     """Both version gates accept any claude-<family>- id at major 5 or higher, bare
     major or major-minor, so a new family shaped like claude-fable-5 gets adaptive
     thinking and mid-conversation system support without a cost-map entry."""
-    model = "claude-fable-5-1"
+    model = "claude-unmapped-5-1"
     assert model not in litellm.model_cost
     info = litellm.get_model_info(model, custom_llm_provider="anthropic")
     assert info["supports_mid_conversation_system"] is True

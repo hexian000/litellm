@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "repository": "https://github.com/BerriAI/litellm",
+  "revision": "569bf49e6c0adfa67d98ba54ab214ec926cc0131",
+  "path": "model_prices_and_context_window.json",
+  "upstream_sha256": "db045fec5e2a94d474469459dd075c5684f7d2ecd506adcc063bf3d2df64d594",
+  "compatibility_base": "53164e7c64f465a2ab5f5e8a32a4e8cb84784e03",
+  "derivation": [
+    "Start with the compatibility base registry, preserving reserved blocks and entries absent from upstream",
+    "Select upstream rows with an explicit litellm_provider and a mode already supported by the compatibility base",
+    "Overlay only fields recognized by the compatibility-base schema generator whose values validate against that field schema, retaining existing values for incompatible fields",
+    "Do not import alias_of stubs or activate new fallback generalizations",
+    "Serialize with Python json.dumps(indent=4, ensure_ascii=False) and a trailing newline"
+  ],
+  "sha256": "98995e504513722c2df0845a132348fca84b09756e0a27ded167b2132efd22a9"
+}
