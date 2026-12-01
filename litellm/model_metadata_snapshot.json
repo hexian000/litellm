@@ -6,11 +6,12 @@
   "upstream_sha256": "db045fec5e2a94d474469459dd075c5684f7d2ecd506adcc063bf3d2df64d594",
   "compatibility_base": "53164e7c64f465a2ab5f5e8a32a4e8cb84784e03",
   "derivation": [
-    "Start with the compatibility base registry, preserving reserved blocks and entries absent from upstream",
+    "Start with the compatibility base registry, preserving non-rule reserved blocks and entries absent from upstream",
     "Select upstream rows with an explicit litellm_provider and a mode already supported by the compatibility base",
     "Overlay only fields recognized by the compatibility-base schema generator whose values validate against that field schema, retaining existing values for incompatible fields",
-    "Do not import alias_of stubs or activate new fallback generalizations",
+    "Do not import alias_of stubs; synchronize fallback_generalizations from the same reviewed upstream revision",
     "Serialize with Python json.dumps(indent=4, ensure_ascii=False) and a trailing newline"
   ],
-  "sha256": "98995e504513722c2df0845a132348fca84b09756e0a27ded167b2132efd22a9"
+  "sha256": "5d62d20fe6236b10fb10649cbd07cd45b3f95d0a4a4047afb9e9ea64fba6d5fb",
+  "fallback_generalizations_sha256": "ec875c3f92a7b1fb09ed4f4b88b4c3e8d6b9ab207a6ca58a32c5c6abe38b316e"
 }

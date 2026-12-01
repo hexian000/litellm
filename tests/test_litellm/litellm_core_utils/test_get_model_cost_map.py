@@ -277,3 +277,38 @@ def test_azure_ai_claude_1m_context_entries(cost_map: dict):
         "azure_ai/claude-haiku-4-5",
     ]:
         assert cost_map[model]["max_input_tokens"] == 200000, model
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "openai/gemini-2.5-flash-thinking",
+        "openai/gemini-3-flash",
+        "openai/gemini-3.8-flash-high",
+        "openai/gemini-3.8-flash-low",
+        "openai/gemini-3.8-flash-medium",
+        "openai/gemini-3.8-flash-tiered",
+    ],
+)
+def test_offline_snapshot_preserves_gemini_generalizations(monkeypatch: pytest.MonkeyPatch, model: str) -> None:
+    previous = list(get_fallback_generalization_rules())
+    try:
+        monkeypatch.setenv("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+        get_model_cost_map("http://127.0.0.1:1/unavailable.json")
+        info = match_capability_generalizations(model)
+        assert info is not None
+        assert info["supports_vision"] is True
+        assert info["supports_function_calling"] is True
+        assert "max_input_tokens" not in info and "max_output_tokens" not in info
+        assert "input_cost_per_token" not in info and "output_cost_per_token" not in info
+    finally:
+        set_fallback_generalizations(previous)
+
+
+def test_bundled_fallback_rules_match_the_reviewed_upstream_block() -> None:
+    root = Path(__file__).resolve().parents[3]
+    provenance = json.loads((root / "litellm/model_metadata_snapshot.json").read_text())
+    for path in ("model_prices_and_context_window.json", "litellm/model_prices_and_context_window_backup.json"):
+        rules = json.loads((root / path).read_text())[FALLBACK_GENERALIZATIONS_KEY]
+        observed = sha256(json.dumps(rules, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        assert observed == provenance["fallback_generalizations_sha256"]

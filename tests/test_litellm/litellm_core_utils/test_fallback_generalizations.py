@@ -443,16 +443,15 @@ def test_shipped_version_gates_are_family_agnostic_at_4x(shipped_cost_map):
     assert low["supports_function_calling"] is True
 
 
-def test_shipped_rules_give_bare_majors_the_full_baseline_union(shipped_cost_map):
-    """A bare-major unmapped id (no minor) resolves the same baseline union as its
-    major-minor sibling: the baseline pattern's minor is optional, so claude-newt-5
-    is not left with version flags but no mode, token limits, or capability facts."""
+def test_shipped_rules_give_bare_majors_the_full_baseline_union(shipped_cost_map: None) -> None:
     model = "anthropic/claude-newt-5"
     assert model not in litellm.model_cost
     info = litellm.get_model_info(model)
     assert info["litellm_provider"] == "anthropic"
     assert info["mode"] == "chat"
-    assert info["max_tokens"] == 64000
+    assert info["max_tokens"] is None
+    assert info["max_input_tokens"] == 200000
+    assert info["max_output_tokens"] == 64000
     assert info["supports_function_calling"] is True
     assert info["supports_adaptive_thinking"] is True
     assert info["supports_mid_conversation_system"] is True
