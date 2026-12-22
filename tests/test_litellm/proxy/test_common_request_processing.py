@@ -4931,6 +4931,161 @@ class TestStreamingClientDisconnectBilling:
         return response
 
     @pytest.mark.asyncio
+    @pytest.mark.timeout(15)
+    @pytest.mark.parametrize(
+        ("race", "assembly_fails"),
+        [
+            ("disconnect", False),
+            ("natural_completion", False),
+            ("cancel_before_cleanup", False),
+            ("cancel_during_cleanup", False),
+            ("disconnect", True),
+            ("cancel_during_cleanup", True),
+        ],
+    )
+    async def test_disconnect_assembly_keeps_loop_responsive_and_cleanup_owned(
+        self, race: str, assembly_fails: bool
+    ) -> None:
+        import threading
+        from types import SimpleNamespace
+
+        import anyio
+
+        from litellm.litellm_core_utils.litellm_logging import Logging
+        from litellm.proxy._types import UserAPIKeyAuth
+
+        loop = asyncio.get_running_loop()
+        loop_thread = threading.get_ident()
+        assembly_started = asyncio.Event()
+        release_assembly = threading.Event()
+        cleanup_entered = asyncio.Event()
+        dispatch_threads: list[int] = []
+        assembly_threads: list[int] = []
+        slot_release = AsyncMock()
+        recorder = _RecordingSuccessLogger()
+        logging_obj = Logging(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": "hi"}],
+            stream=True,
+            call_type="acompletion",
+            start_time=datetime.datetime.now(),
+            litellm_call_id="disconnect-regression",
+            function_id="disconnect-regression",
+            dynamic_async_success_callbacks=[recorder],
+        )
+        logging_obj.update_environment_variables(
+            litellm_params={"acompletion": True}, optional_params={}, custom_llm_provider="openai"
+        )
+        logging_obj.model_call_details["additional_response_cost"] = 0.002
+        response = SimpleNamespace(
+            chunks=[
+                litellm.ModelResponseStream(
+                    model="gpt-4o-mini",
+                    choices=[{"index": 0, "delta": {"content": "hello"}}],
+                )
+            ],
+            messages=logging_obj.messages,
+            aclose=AsyncMock(),
+        )
+        assemble = litellm.stream_chunk_builder
+        expected = assemble(chunks=response.chunks, messages=response.messages, logging_obj=logging_obj)
+        assert expected is not None
+        original_success_handler = logging_obj.async_success_handler
+
+        async def success_handler(
+            result: litellm.ModelResponse | litellm.TextCompletionResponse,
+            start_time: datetime.datetime | None = None,
+            end_time: datetime.datetime | None = None,
+            cache_hit: bool | None = None,
+        ) -> None:
+            dispatch_threads.append(threading.get_ident())
+            await original_success_handler(result, start_time=start_time, end_time=end_time, cache_hit=cache_hit)
+            await slot_release()
+
+        def blocked_assembly(
+            *,
+            chunks: list[litellm.ModelResponseStream],
+            messages: list[dict[str, str]] | None,
+            logging_obj: Logging,
+        ) -> litellm.ModelResponse | litellm.TextCompletionResponse | None:
+            assembly_threads.append(threading.get_ident())
+            loop.call_soon_threadsafe(assembly_started.set)
+            assert release_assembly.wait(3), "event loop did not release assembly"
+            if assembly_fails:
+                raise ValueError("synthetic assembly failure")
+            return assemble(chunks=chunks, messages=messages, logging_obj=logging_obj)
+
+        proxy_logging = SimpleNamespace(_arelease_max_parallel_requests_on_disconnect=slot_release)
+
+        async def cleanup(scope: anyio.CancelScope) -> None:
+            with scope:
+                try:
+                    cleanup_entered.set()
+                    if race == "cancel_before_cleanup":
+                        await asyncio.Future()
+                finally:
+                    await ProxyBaseLLMRequestProcessing._finalize_streaming_generator_cleanup(
+                        request=None,
+                        request_data={"litellm_logging_obj": logging_obj},
+                        response=response,
+                        client_disconnected=True,
+                        user_api_key_dict=UserAPIKeyAuth(),
+                        proxy_logging_obj=proxy_logging,
+                    )
+
+        scope = anyio.CancelScope()
+        with (
+            patch("litellm.stream_chunk_builder", side_effect=blocked_assembly) as builder,
+            patch.object(logging_obj, "async_success_handler", side_effect=success_handler),
+        ):
+            task = asyncio.create_task(cleanup(scope))
+            try:
+                await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
+                if task.done():
+                    task.result()
+                if race == "cancel_before_cleanup":
+                    task.cancel()
+                await asyncio.wait_for(assembly_started.wait(), timeout=1)
+                assert len(assembly_threads) == 1
+                assert assembly_threads[0] != loop_thread
+                assert not task.done()
+                response.aclose.assert_not_awaited()
+                slot_release.assert_not_awaited()
+                if race == "cancel_during_cleanup":
+                    scope.cancel()
+                    await anyio.lowlevel.checkpoint()
+                    assert not task.done()
+                if race == "natural_completion":
+                    await logging_obj.dispatch_success_handlers(expected, prefer_async_handlers=True)
+                release_assembly.set()
+                if race == "cancel_before_cleanup":
+                    with pytest.raises(asyncio.CancelledError):
+                        await asyncio.wait_for(task, timeout=2)
+                else:
+                    await asyncio.wait_for(task, timeout=2)
+            finally:
+                release_assembly.set()
+                await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout=2)
+
+        builder.assert_called_once_with(chunks=response.chunks, messages=response.messages, logging_obj=logging_obj)
+        response.aclose.assert_awaited_once()
+        slot_release.assert_awaited_once()
+        if assembly_fails:
+            assert not recorder.success_events
+            assert not dispatch_threads
+            return
+        await logging_obj.dispatch_success_handlers(expected, prefer_async_handlers=True)
+        assert dispatch_threads == [loop_thread]
+        assert len(recorder.success_events) == 1
+        billed_response = recorder.success_events[0]["response_obj"]
+        assert billed_response.usage == expected.usage
+        assert billed_response.choices == expected.choices
+        payload = recorder.success_events[0]["kwargs"]["standard_logging_object"]
+        assert payload["total_tokens"] == expected.usage.total_tokens
+        assert payload["response_cost"] >= 0.002
+        slot_release.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_disconnect_bills_partial_streamed_spend(self):
         recorder = _RecordingSuccessLogger()
         original_callbacks = litellm.callbacks

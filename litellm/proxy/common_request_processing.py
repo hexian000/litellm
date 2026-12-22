@@ -212,7 +212,8 @@ async def _bill_partial_streamed_spend_on_disconnect(request_data: dict, respons
     )
     messages: object = getattr(response, "messages", None)
     try:
-        partial_response = litellm.stream_chunk_builder(
+        partial_response = await asyncio.to_thread(
+            litellm.stream_chunk_builder,
             chunks=chunks,
             messages=messages if isinstance(messages, list) else None,
             logging_obj=logging_obj,
