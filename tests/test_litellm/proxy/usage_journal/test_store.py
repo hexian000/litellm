@@ -140,7 +140,9 @@ def supplier_metadata(prompt: int, completion: int) -> Mapping[str, object]:
 
 
 @asynccontextmanager
-async def supplier_api(body: bytes, content_type: str = "application/json", encoding: str = "") -> AsyncIterator[str]:
+async def supplier_api(
+    body: bytes, content_type: str = "application/json", encoding: str = "", status_code: int = 200,
+) -> AsyncIterator[str]:
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
 
@@ -150,7 +152,7 @@ async def supplier_api(body: bytes, content_type: str = "application/json", enco
 
         def do_POST(self) -> None:
             self.rfile.read(int(self.headers["Content-Length"]))
-            self.send_response(200)
+            self.send_response(status_code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             if encoding:
@@ -821,6 +823,132 @@ async def test_async_client_lifecycle_writes_attempt_and_closed_membership(store
     assert isinstance(batch.events[1].body, Attempt)
     assert batch.events[1].body.usage.state == "unknown"
     assert batch.events[2].body.attemptIds == [batch.events[1].body.attemptId]
+
+
+@pytest.mark.parametrize(
+    "reported,supplier_status",
+    (
+        (True, 200),
+        (False, 200),
+        (False, 503),
+    ),
+    ids=("supplier-usage", "missing-supplier-usage", "supplier-failure"),
+)
+async def test_image_generation_ingress_retains_physical_attempt(
+    store: Store,
+    monkeypatch: pytest.MonkeyPatch,
+    reported: bool,
+    supplier_status: int,
+) -> None:
+    import litellm
+    from fastapi import HTTPException
+    from starlette.requests import Request
+    from starlette.responses import Response
+
+    from litellm.proxy import proxy_server
+    from litellm.proxy._types import UserAPIKeyAuth
+    from litellm.proxy.image_endpoints.endpoints import image_generation
+    from litellm.proxy.usage_journal.lifecycle import configure
+    from litellm.proxy.usage_journal.protocol import Closed, Started
+
+    identity = uuid4().hex[:26]
+    monkeypatch.setenv("LITELLM_USAGE_REPORT_TOKEN", "journal-test-token")
+    headers = {
+        "x-guangrouter-usage-protocol": "litellm-usage/1",
+        "x-guangrouter-usage-request": identity,
+        "x-idempotency-key": f"trace-{identity}",
+        "x-project-id": "project",
+        "x-guangrouter-customer-model": "journal-image",
+        "x-guangrouter-usage-mode": "active",
+        "x-guangrouter-usage-token": "journal-test-token",
+        "x-guangrouter-usage-contract": contract_digest(),
+    }
+    body = json.dumps({"model": "journal-image", "prompt": "a blue circle", "n": 3}).encode()
+
+    async def receive() -> dict[str, object]:
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/v1/images/generations",
+            "headers": [(key.encode(), value.encode()) for key, value in headers.items()],
+        },
+        receive,
+    )
+    supplier = json.dumps(
+        {
+            "created": 1,
+            "data": [{"url": f"https://images.invalid/{index}.png"} for index in range(3)],
+            **({"usage": {"input_tokens": 7, "output_tokens": 11, "total_tokens": 18}} if reported else {}),
+        }
+        if supplier_status == 200
+        else {"error": {"message": "supplier unavailable", "type": "server_error"}}
+    ).encode()
+    async with supplier_api(supplier, status_code=supplier_status) as base:
+        router = litellm.Router(
+            model_list=[
+                {
+                    "model_name": "journal-image",
+                    "litellm_params": {
+                        "model": "openai/journal-image",
+                        "api_base": base,
+                        "api_key": "local-fixture",
+                        "max_retries": 0,
+                    },
+                    "model_info": {"id": "journal-image-deployment"},
+                }
+            ],
+            num_retries=0,
+        )
+        monkeypatch.setattr(proxy_server, "llm_router", router)
+        monkeypatch.setattr(proxy_server, "general_settings", {})
+        monkeypatch.setattr(proxy_server, "user_model", None)
+        configure(store)
+        try:
+            if supplier_status == 200:
+                result = await image_generation(
+                    request=request,
+                    fastapi_response=Response(),
+                    user_api_key_dict=UserAPIKeyAuth(),
+                )
+                assert isinstance(result, litellm.ImageResponse)
+                assert len(result.data) == 3
+            else:
+                with pytest.raises(proxy_server.ProxyException) as failure:
+                    await image_generation(
+                        request=request, fastapi_response=Response(), user_api_key_dict=UserAPIKeyAuth()
+                    )
+                assert failure.value.code == str(supplier_status)
+            with pytest.raises(HTTPException) as replay:
+                await image_generation(request=request, fastapi_response=Response(), user_api_key_dict=UserAPIKeyAuth())
+            assert replay.value.status_code == 503
+        finally:
+            configure(None)
+    events = TypeAdapter(list[dict[str, object]]).validate_python(
+        await store.database.writer_db.query_raw(
+            "SELECT payload FROM litellm_usage.outbox WHERE request_id=$1 ORDER BY id",
+            identity,
+        )
+    )
+    batch = UsageBatch.model_validate({"events": [item["payload"] for item in events]})
+    started = tuple(event for event in batch.events if isinstance(event.body, Started))
+    attempts = tuple(event.body for event in batch.events if isinstance(event.body, Attempt))
+    closed = tuple(event.body for event in batch.events if isinstance(event.body, Closed))
+    assert len(started) == len(attempts) == len(closed) == 1
+    assert started[0].requestId == identity
+    assert started[0].customerModel == "journal-image"
+    assert attempts[0].deploymentId == "journal-image-deployment"
+    assert attempts[0].supplierAttempted is True
+    assert attempts[0].outcome == ("success" if supplier_status == 200 else "unknown")
+    assert closed[0].outcome == ("success" if supplier_status == 200 else "failure")
+    assert closed[0].attemptIds == [attempts[0].attemptId]
+    if reported:
+        assert isinstance(attempts[0].usage, KnownUsage)
+        assert (attempts[0].usage.promptTokens, attempts[0].usage.completionTokens) == (7, 11)
+    else:
+        assert isinstance(attempts[0].usage, UnknownUsage)
 
 
 async def test_closed_request_missing_attempt_is_recovered_from_durable_source(store: Store) -> None:

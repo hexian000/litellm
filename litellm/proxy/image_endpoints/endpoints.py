@@ -14,6 +14,7 @@ from litellm.proxy._types import *
 from litellm.proxy.auth.user_api_key_auth import UserAPIKeyAuth, user_api_key_auth
 from litellm.proxy.common_request_processing import ProxyBaseLLMRequestProcessing
 from litellm.proxy.route_llm_request import route_request
+from litellm.proxy.usage_journal.lifecycle import durable_request
 from litellm.types.llms.openai import ChatCompletionUserMessage
 
 router = APIRouter()
@@ -63,6 +64,7 @@ async def batch_to_bytesio(
     response_class=ORJSONResponse,
     tags=["images"],
 )  # azure compatible endpoint
+@durable_request
 async def image_generation(
     request: Request,
     fastapi_response: Response,

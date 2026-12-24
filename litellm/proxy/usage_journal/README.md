@@ -20,6 +20,8 @@ The migration takes a transaction advisory lock and records its operation ID and
 
 Set `LITELLM_USAGE_REPORT_URL` to the internal GuangRouter `/api/internal/litellm/usage-reports` entrypoint and `LITELLM_USAGE_REPORT_TOKEN` to the existing internal callback bearer credential. Startup checks base migration 1 and additive feature migration 2 and starts one lease-based dispatcher per process. It never performs DDL. The relay authenticates its protocol headers with the same credential in `X-Guangrouter-Usage-Token`. The capability endpoint is `GET /health/usage-protocol`, authenticated with Bearer; absent support must refuse admission instead of silently using legacy accounting
 
+Image generation uses the same durable request lifecycle at `/v1/images/generations`, `/images/generations` and the deployment-specific generation route. Protocol-bearing requests require authenticated, committed journal admission before hooks or provider routing. A response containing several images retains one physical client attempt and its supplier-reported token usage; absent supplier usage stays unknown. Reusing the admitted request identity refuses provider replay. Requests without protocol headers retain the existing image prompt guardrails, routing and response hooks
+
 Enable relay shadow reports first. Shadow events remain independent of customer accounting; compare their attempt/log identities, token counts and completion membership against spend logs. Only after A/B drain and comparison may the relay mark new requests `active`. Disabling the relay flag stops new protocol admissions while existing journals, callbacks and settlements continue draining
 
 ## Failure and resource boundaries
