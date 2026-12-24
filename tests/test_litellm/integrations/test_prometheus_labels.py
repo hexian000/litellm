@@ -716,6 +716,33 @@ async def test_failure_hook_emits_api_provider_value_on_failed_requests_metric()
         _clear_prometheus_registry()
 
 
+def test_admission_refusal_preserves_supplier_health_metrics() -> None:
+    from litellm.integrations.prometheus import PrometheusLogger
+    from litellm.provider_admission import ProviderAdmissionDenied
+
+    _clear_prometheus_registry()
+    try:
+        logger = PrometheusLogger()
+        logger.set_deployment_healthy("provider/model", "limited-deployment", "http://supplier", "openai")
+        request = {
+            "model": "provider/model",
+            "litellm_params": {"custom_llm_provider": "openai"},
+            "standard_logging_object": {
+                "model_group": "limited", "model_id": "limited-deployment", "api_base": "http://supplier",
+            },
+            "exception": ProviderAdmissionDenied("budget_exhausted"),
+        }
+        logger.set_llm_deployment_failure_metrics(request)
+        assert [sample.value for sample in _collected_samples("litellm_deployment_state")] == [0]
+        assert _collected_samples("litellm_deployment_failure_responses_total") == []
+        assert _collected_samples("litellm_deployment_total_requests_total") == []
+        logger.set_llm_deployment_failure_metrics({**request, "exception": RuntimeError("supplier failed")})
+        assert [sample.value for sample in _collected_samples("litellm_deployment_state")] == [1]
+        assert [sample.value for sample in _collected_samples("litellm_deployment_failure_responses_total")] == [1]
+    finally:
+        _clear_prometheus_registry()
+
+
 if __name__ == "__main__":
     test_user_email_in_required_metrics()
     test_user_email_label_exists()

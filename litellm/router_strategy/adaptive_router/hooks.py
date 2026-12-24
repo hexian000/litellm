@@ -17,6 +17,7 @@ from typing import Any
 
 from litellm._logging import verbose_router_logger
 from litellm.integrations.custom_logger import CustomLogger
+from litellm.provider_admission import ProviderAdmissionDenied
 from litellm.router_strategy.adaptive_router.adaptive_router import AdaptiveRouter
 from litellm.router_strategy.adaptive_router.classifier import classify_prompt
 from litellm.router_strategy.adaptive_router.config import (
@@ -200,6 +201,8 @@ class AdaptiveRouterPostCallHook(CustomLogger):
         await self._record(kwargs, response_obj, response_status=200)
 
     async def async_log_failure_event(self, kwargs, response_obj, start_time, end_time):
+        if isinstance(kwargs.get("exception"), ProviderAdmissionDenied):
+            return
         status = kwargs.get("response_status")
         if status is None:
             exc = kwargs.get("exception")

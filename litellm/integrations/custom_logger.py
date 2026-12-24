@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from litellm._logging import verbose_logger
 from litellm.constants import DEFAULT_MAX_RECURSE_DEPTH_SENSITIVE_DATA_MASKER
+from litellm.provider_admission import ProviderAdmissionContext, ProviderAdmissionDenied
 from litellm.types.integrations.argilla import ArgillaItem
 from litellm.types.integrations.custom_logger import AgenticLoopPlan
 from litellm.types.llms.openai import AllMessageValues, ChatCompletionRequest
@@ -261,6 +262,14 @@ class CustomLogger:  # https://docs.litellm.ai/docs/observability/custom_callbac
 
         Used in managed_files.py
         """
+
+    def pre_call_deployment_admission(self, context: ProviderAdmissionContext) -> ProviderAdmissionDenied | None:
+        return ProviderAdmissionDenied("unsupported_execution")
+
+    async def async_pre_call_deployment_admission(
+        self, context: ProviderAdmissionContext
+    ) -> ProviderAdmissionDenied | None:
+        return self.pre_call_deployment_admission(context)
 
     async def async_pre_call_check(self, deployment: dict, parent_otel_span: Span | None) -> dict | None:
         pass

@@ -1323,6 +1323,7 @@ from .exceptions import (
     ContextWindowExceededError,
     ContentPolicyViolationError,
     BudgetExceededError,
+    ProviderAdmissionDenied,
     APIError,
     Timeout,
     APIConnectionError,

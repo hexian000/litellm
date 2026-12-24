@@ -16,6 +16,8 @@ from fastapi import HTTPException, Request
 from prisma.errors import PrismaError
 from pydantic import BaseModel, TypeAdapter
 
+from litellm.provider_admission import PROTOCOL as ADMISSION_PROTOCOL
+
 from ..db.prisma_batch import EngineAccess, PrismaBatch
 from .lifecycle import AttemptHandle, RequestHandle, configure, persist
 from .protocol import PROTOCOL, UnknownUsage, UsageBatch, contract_digest
@@ -196,6 +198,13 @@ async def capability(request: Request) -> Mapping[str, str]:
         raise HTTPException(503, "Durable usage journal is unavailable") from None
     if not available:
         raise HTTPException(503, "Durable usage journal is unavailable")
-    return MappingProxyType(
-        {"protocol": PROTOCOL, "instanceId": _state.store.instance_id, "contractDigest": contract_digest()}
+    facts = MappingProxyType(
+        {
+            "protocol": PROTOCOL,
+            "instanceId": _state.store.instance_id,
+            "contractDigest": contract_digest(),
+        }
     )
+    if request.headers.get("x-litellm-provider-admission-protocol") == ADMISSION_PROTOCOL:
+        return MappingProxyType({**facts, "providerAdmissionProtocol": ADMISSION_PROTOCOL})
+    return facts

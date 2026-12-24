@@ -75,6 +75,7 @@ from litellm.litellm_core_utils.sensitive_data_masker import (
     mask_sensitive_structure,
 )
 from litellm.llms.openai_like.json_loader import JSONProviderRegistry
+from litellm.provider_admission import ProviderAdmissionDenied
 from litellm.router_strategy.budget_limiter import RouterBudgetLimiting
 from litellm.router_strategy.least_busy import LeastBusyLoggingHandler
 from litellm.router_strategy.lowest_cost import LowestCostLoggingHandler
@@ -2921,7 +2922,7 @@ class Router:
             raise e
         except Exception as e:
             verbose_router_logger.info(f"litellm.acompletion(model={model_name})\033[31m Exception {e!s}\033[0m")
-            if model_name is not None:
+            if model_name is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model_name] += 1
             # Set per-deployment num_retries on exception for retry logic
             if deployment is not None:
@@ -3710,7 +3711,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"litellm.image_generation(model={model_name})\033[31m Exception {e!s}\033[0m")
-            if model_name is not None:
+            if model_name is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model_name] += 1
             raise e
 
@@ -3794,7 +3795,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"litellm.aimage_generation(model={model_name})\033[31m Exception {e!s}\033[0m")
-            if model_name is not None:
+            if model_name is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model_name] += 1
             raise e
 
@@ -3898,7 +3899,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"litellm.atranscription(model={model_name})\033[31m Exception {e!s}\033[0m")
-            if model_name is not None:
+            if model_name is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model_name] += 1
             raise e
 
@@ -4012,7 +4013,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"litellm.aspeech(model={model_name})\033[31m Exception {e!s}\033[0m")
-            if model_name is not None:
+            if model_name is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model_name] += 1
             raise e
 
@@ -4070,7 +4071,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"litellm.arerank(model={model_name})\033[31m Exception {e!s}\033[0m")
-            if model_name is not None:
+            if model_name is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model_name] += 1
             raise e
 
@@ -4204,7 +4205,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"litellm.atext_completion(model={model})\033[31m Exception {e!s}\033[0m")
-            if model is not None:
+            if model is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model] += 1
             raise e
 
@@ -4294,7 +4295,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"litellm.aadapter_completion(model={model})\033[31m Exception {e!s}\033[0m")
-            if model is not None:
+            if model is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model] += 1
             raise e
 
@@ -4559,7 +4560,7 @@ class Router:
             verbose_router_logger.info(
                 f"ageneric_api_call_with_fallbacks(model={model})\033[31m Exception {e!s}\033[0m"
             )
-            if model is not None:
+            if model is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model] += 1
             raise e
 
@@ -4693,7 +4694,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"{handler_name}(model={model})\033[31m Exception {e!s}\033[0m")
-            if model is not None:
+            if model is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model] += 1
             raise e
 
@@ -4758,7 +4759,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"litellm.embedding(model={model_name})\033[31m Exception {e!s}\033[0m")
-            if model_name is not None:
+            if model_name is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model_name] += 1
             raise e
 
@@ -4845,7 +4846,7 @@ class Router:
             return response
         except Exception as e:
             verbose_router_logger.info(f"litellm.aembedding(model={model_name})\033[31m Exception {e!s}\033[0m")
-            if model_name is not None:
+            if model_name is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model_name] += 1
             raise e
 
@@ -4999,7 +5000,7 @@ class Router:
             verbose_router_logger.exception(
                 f"litellm.acreate_file(model={model}, {kwargs})\033[31m Exception {e!s}\033[0m"
             )
-            if model is not None:
+            if model is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model] += 1
             raise e
 
@@ -5095,7 +5096,7 @@ class Router:
             verbose_router_logger.exception(
                 f"litellm.avector_store_create(model={model})\033[31m Exception {e!s}\033[0m"
             )
-            if model is not None:
+            if model is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model] += 1
             raise e
 
@@ -5211,7 +5212,7 @@ class Router:
             verbose_router_logger.exception(
                 f"litellm._acreate_batch(model={model}, {kwargs})\033[31m Exception {e!s}\033[0m"
             )
-            if model is not None:
+            if model is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model] += 1
             raise e
 
@@ -5433,7 +5434,7 @@ class Router:
             verbose_router_logger.exception(
                 f"litellm._acancel_batch(model={model}, {kwargs})\033[31m Exception {e!s}\033[0m"
             )
-            if model is not None:
+            if model is not None and not isinstance(e, ProviderAdmissionDenied):
                 self.fail_calls[model] += 1
             raise e
 
@@ -6512,6 +6513,8 @@ class Router:
             response = add_retry_headers_to_response(response=response, attempted_retries=0, max_retries=None)
             return response
         except Exception as e:
+            if isinstance(e, ProviderAdmissionDenied):
+                raise
             current_attempt = None
             original_exception = e
             deployment_num_retries = getattr(e, "num_retries", None)
@@ -6602,6 +6605,8 @@ class Router:
                     return response
 
                 except Exception as e:
+                    if isinstance(e, ProviderAdmissionDenied):
+                        raise
                     # Always track the latest error so we raise the most
                     # recent exception instead of the first one.
                     original_exception = e
@@ -7036,6 +7041,9 @@ class Router:
         verbose_router_logger.debug("Router: Entering 'deployment_callback_on_failure'")
         try:
             exception = kwargs.get("exception", None)
+
+            if isinstance(exception, ProviderAdmissionDenied):
+                return False
 
             if is_advisor_orchestration_failure(exception):
                 verbose_router_logger.debug(

@@ -78,6 +78,19 @@ from litellm.constants import (
 from litellm.litellm_core_utils.fallback_generalizations import (
     match_capability_generalizations,
 )
+from litellm.provider_admission import (
+    REQUEST as ADMISSION_REQUEST,
+)
+from litellm.provider_admission import (
+    ProviderAdmissionContext,
+    ProviderAdmissionDenied,
+    admission_callbacks,
+    admission_guard,
+    without_hidden_retries,
+)
+from litellm.provider_admission import (
+    context as admission_context,
+)
 
 _CachingHandlerResponse = None
 _LLMCachingHandler = None
@@ -1152,6 +1165,22 @@ async def async_pre_call_deployment_hook(kwargs: dict[str, Any], call_type: str)
     return modified_kwargs
 
 
+def pre_call_deployment_admission(context: ProviderAdmissionContext) -> None:
+    with admission_guard():
+        for callback in admission_callbacks(litellm.callbacks):
+            decision = callback.pre_call_deployment_admission(context)
+            if decision is not None:
+                raise decision
+
+
+async def async_pre_call_deployment_admission(context: ProviderAdmissionContext) -> None:
+    with admission_guard():
+        for callback in admission_callbacks(litellm.callbacks):
+            decision = await callback.async_pre_call_deployment_admission(context)
+            if decision is not None:
+                raise decision
+
+
 async def async_post_call_success_deployment_hook(
     request_data: dict, response: Any, call_type: CallTypes | None
 ) -> Any | None:
@@ -1307,6 +1336,7 @@ def client(original_function):
             kwargs["litellm_call_id"] = str(uuid.uuid4())
 
         model: str | None = args[0] if len(args) > 0 else kwargs.get("model", None)
+        admission_enabled = bool(admission_callbacks(litellm.callbacks))
 
         try:
             if logging_obj is None:
@@ -1411,8 +1441,24 @@ def client(original_function):
                     kwargs["max_tokens"] = modified_max_tokens
                 except Exception as e:
                     print_verbose(f"Error while checking max token limit: {e!s}")
+            admitted_request = (
+                without_hidden_retries(ADMISSION_REQUEST.validate_python(kwargs)) if admission_enabled else kwargs
+            )
+            if admission_enabled:
+                from types import MappingProxyType
+
+                from litellm.caching.caching_handler import convert_args_to_kwargs
+
+                pre_call_deployment_admission(
+                    admission_context(
+                        ADMISSION_REQUEST.validate_python(
+                            MappingProxyType({**convert_args_to_kwargs(original_function, args), **admitted_request})
+                        ),
+                        call_type,
+                    )
+                )
             # MODEL CALL
-            result = original_function(*args, **kwargs)
+            result = original_function(*args, **admitted_request)
             end_time = datetime.datetime.now()
             if _is_streaming_request(
                 kwargs=kwargs,
@@ -1492,6 +1538,10 @@ def client(original_function):
             return result
         except Exception as e:
             call_type = original_function.__name__
+            if admission_enabled or isinstance(e, ProviderAdmissionDenied):
+                if logging_obj:
+                    logging_obj.failure_handler(e, traceback.format_exc(), start_time, datetime.datetime.now())
+                raise
             if call_type == CallTypes.completion.value:
                 num_retries = kwargs.get("num_retries", None) or litellm.num_retries or None
                 if kwargs.get("retry_policy", None):
@@ -1586,6 +1636,7 @@ def client(original_function):
         if "litellm_call_id" not in kwargs:
             kwargs["litellm_call_id"] = str(uuid.uuid4())
 
+        admission_enabled = bool(admission_callbacks(litellm.callbacks))
         usage_lifecycle = sys.modules.get("litellm.proxy.usage_journal.lifecycle")
 
         model: str | None = args[0] if len(args) > 0 else kwargs.get("model", None)
@@ -1691,10 +1742,28 @@ def client(original_function):
                 except Exception as e:
                     print_verbose(f"Error while checking max token limit: {e!s}")
 
+            admitted_request = (
+                without_hidden_retries(ADMISSION_REQUEST.validate_python(kwargs)) if admission_enabled else kwargs
+            )
+            if admission_enabled:
+                from types import MappingProxyType
+
+                from litellm.caching.caching_handler import convert_args_to_kwargs
+
+                await async_pre_call_deployment_admission(
+                    admission_context(
+                        ADMISSION_REQUEST.validate_python(
+                            MappingProxyType({**convert_args_to_kwargs(original_function, args), **admitted_request})
+                        ),
+                        call_type,
+                        attempt_id=usage_attempt.row.id if usage_attempt is not None else None,
+                        request_id=usage_attempt.row.request_id if usage_attempt is not None else None,
+                    )
+                )
             # MODEL CALL
             if usage_attempt is not None:
                 usage_attempt.called = True
-            result = await original_function(*args, **kwargs)
+            result = await original_function(*args, **admitted_request)
             end_time = datetime.datetime.now()
 
             if _is_streaming_request(
@@ -1822,6 +1891,8 @@ def client(original_function):
                 await usage_lifecycle.capture_failure(
                     logging_obj.model_call_details if logging_obj is not None else kwargs, start_time, end_time, e
                 )
+            if admission_enabled or isinstance(e, ProviderAdmissionDenied):
+                raise
             num_retries, kwargs = _get_wrapper_num_retries(kwargs=kwargs, exception=e)
             if call_type == CallTypes.acompletion.value:
                 context_window_fallback_dict = kwargs.get("context_window_fallback_dict", {})

@@ -329,6 +329,17 @@ async def test_hook_failure_event_uses_status_code_from_exception():
     assert turn.response_status == 429
 
 
+@pytest.mark.asyncio
+async def test_hook_does_not_train_on_provider_admission_refusal() -> None:
+    from litellm.provider_admission import ProviderAdmissionDenied
+
+    hook = _make_hook()
+    kwargs = _kwargs(chosen="fast")
+    kwargs["exception"] = ProviderAdmissionDenied("budget_exhausted")
+    await hook.async_log_failure_event(kwargs, None, 0.0, 1.0)
+    hook.adaptive_router.record_turn.assert_not_awaited()
+
+
 # ---- async_post_call_success_hook (response header surfacing) ----------
 
 

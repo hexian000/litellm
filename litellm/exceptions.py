@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import openai
 
+from litellm.provider_admission import ProviderAdmissionDenied
 from litellm.types.utils import LiteLLMCommonStrings
 
 
@@ -934,6 +935,7 @@ class UnsupportedParamsError(BadRequestError):
 
 
 LITELLM_EXCEPTION_TYPES = [
+    ProviderAdmissionDenied,
     AuthenticationError,
     NotFoundError,
     BadRequestError,

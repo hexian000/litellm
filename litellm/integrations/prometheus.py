@@ -19,6 +19,7 @@ from typing import (
 import litellm
 from litellm._logging import print_verbose, verbose_logger
 from litellm.exceptions import (
+    ProviderAdmissionDenied,
     validate_rate_limit_category,
     validate_rate_limit_type,
 )
@@ -2492,6 +2493,8 @@ class PrometheusLogger(CustomLogger):
             request_kwargs: dict
 
         """
+        if isinstance(request_kwargs.get("exception"), ProviderAdmissionDenied):
+            return
         try:
             verbose_logger.debug("setting remaining tokens requests metric")
             standard_logging_payload: StandardLoggingPayload = request_kwargs.get("standard_logging_object", {})
